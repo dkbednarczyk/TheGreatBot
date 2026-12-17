@@ -1,7 +1,6 @@
 package xyz.bednarczyk.thegreatbot;
 
 import java.security.SecureRandom;
-import java.text.DecimalFormat;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -14,41 +13,31 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 public class ActivationService {
-
-    private static final Logger LOGGER = LoggerFactory.getLogger(
-        TheGreatBot.MOD_ID
-    );
+    private static final Logger LOGGER = LoggerFactory.getLogger(TheGreatBot.MOD_ID);
 
     private final SecureRandom random = new SecureRandom();
-    private final Map<UUID, Activation> pendingByPlayer =
-        new ConcurrentHashMap<>();
+    private final Map<UUID, Activation> pendingByPlayer = new ConcurrentHashMap<>();
     private final Map<String, UUID> codeToPlayer = new ConcurrentHashMap<>();
 
-    public boolean handlePlayerJoin(
-        MinecraftServer server,
-        ServerPlayer player
-    ) {
+    public boolean handlePlayerJoin(MinecraftServer server, ServerPlayer player, boolean botRunning) {
         ActivationState state = ActivationState.getServerState(server);
         if (state.isActivated(player.getUUID())) {
             return true;
         }
 
+        if (!botRunning) {
+            LOGGER.warn("Player {} is not activated and the Discord bot is not running", player.getName().getString());
+            player.connection.disconnect(Component.literal("Your account is not activated, and activation is unavailable right now. Please try again later."));
+            return false;
+        }
+
         try {
             Activation activation = getOrCreatePendingActivation(player);
 
-            LOGGER.info(
-                "Player {} is not activated, sending activation code",
-                player.getName().getString()
-            );
-
+            LOGGER.info("Player {} is not activated, sending activation code", player.getName().getString());
             kickWithMessage(player, activation.getCode());
         } catch (IllegalStateException e) {
-            LOGGER.error(
-                "Failed to create activation code for player {}",
-                player.getName().getString(),
-                e
-            );
-
+            LOGGER.error("Failed to create activation code for player {}", player.getName().getString(), e);
             disconnectWithError(player);
         }
 
@@ -63,13 +52,7 @@ public class ActivationService {
 
         if (activation.isExpired()) {
             removePendingActivation(activation);
-
-            LOGGER.info(
-                "Expired activation code used: {} for player {}",
-                code,
-                activation.getPlayerName()
-            );
-
+            LOGGER.info("Expired activation code used: {} for player {}", code, activation.getPlayerName());
             return ApprovalResult.expired();
         }
 
@@ -101,28 +84,18 @@ public class ActivationService {
         }
 
         for (int attempts = 0; attempts < 100; attempts++) {
-            String code = new DecimalFormat("000000").format(
-                random.nextInt(1_000_000)
-            );
-
-            Activation activation = new Activation(code, player);
-            UUID previous = codeToPlayer.putIfAbsent(code, playerUUID);
-            if (previous != null) {
+            String code = "%06d".formatted(random.nextInt(1_000_000));
+            if (codeToPlayer.putIfAbsent(code, playerUUID) != null) {
                 continue;
             }
 
+            Activation activation = new Activation(code, player);
             pendingByPlayer.put(playerUUID, activation);
-            LOGGER.info(
-                "Generated activation code for player: {}",
-                activation.getPlayerName()
-            );
-
+            LOGGER.info("Generated activation code for player: {}", activation.getPlayerName());
             return activation;
         }
 
-        throw new IllegalStateException(
-            "Failed to generate unique activation code after 100 attempts"
-        );
+        throw new IllegalStateException("Failed to generate unique activation code after 100 attempts");
     }
 
     private Activation getPendingActivation(String code) {
@@ -132,12 +105,7 @@ public class ActivationService {
         }
 
         Activation activation = pendingByPlayer.get(playerUUID);
-        if (activation == null) {
-            codeToPlayer.remove(code, playerUUID);
-            return null;
-        }
-
-        if (!activation.getCode().equals(code)) {
+        if (activation == null || !activation.getCode().equals(code)) {
             codeToPlayer.remove(code, playerUUID);
             return null;
         }
@@ -152,46 +120,23 @@ public class ActivationService {
         return activation;
     }
 
-    private static void kickWithMessage(
-        @NotNull ServerPlayer player,
-        String code
-    ) {
-        Component kickMessage = Component.literal(
-            "Your account is not activated.\n"
-        )
-            .withStyle(ChatFormatting.RED)
-            .append(
-                Component.literal(
-                    "This is usually because you are either joining for the first time or your username has changed.\n"
-                ).withStyle(ChatFormatting.GRAY)
-            )
-            .append(
-                Component.literal(
-                    "Your temporary activation code is: " + code + "\n"
-                ).withStyle(ChatFormatting.YELLOW)
-            )
-            .append(
-                Component.literal(
-                    "Give this code to the member who invited you.\n\n"
-                ).withStyle(ChatFormatting.GRAY)
-            )
-            .append(
-                Component.literal(
-                    "This code will expire in " +
-                        Activation.CODE_EXPIRY_MINUTES +
-                        " minutes."
-                ).withStyle(ChatFormatting.BLUE)
-            );
+    private static void kickWithMessage(@NotNull ServerPlayer player, String code) {
+        Component kickMessage = Component.empty()
+            .append(line("Your account is not activated.\n", ChatFormatting.RED))
+            .append(line("This is usually because you are either joining for the first time or your username has changed.\n", ChatFormatting.GRAY))
+            .append(line("Your temporary activation code is: " + code + "\n", ChatFormatting.YELLOW))
+            .append(line("Give this code to the member who invited you.\n\n", ChatFormatting.GRAY))
+            .append(line("This code will expire in " + Activation.CODE_EXPIRY_MINUTES + " minutes.", ChatFormatting.BLUE));
 
         player.connection.disconnect(kickMessage);
     }
 
+    private static Component line(String text, ChatFormatting color) {
+        return Component.literal(text).withStyle(color);
+    }
+
     private static void disconnectWithError(@NotNull ServerPlayer player) {
-        player.connection.disconnect(
-            Component.literal(
-                "Failed to generate activation code. Please try again."
-            )
-        );
+        player.connection.disconnect(Component.literal("Failed to generate activation code. Please try again."));
     }
 
     public record ApprovalResult(Status status, Activation activation) {

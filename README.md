@@ -4,9 +4,9 @@ A Minecraft Fabric server-side mod that integrates Discord bot functionality to 
 
 ## Requirements
 
-- Minecraft 1.21.11
-- Fabric Loader 0.18.4+
-- Fabric API 0.141.1+
+- Minecraft 26.3
+- Fabric Loader 0.20.1+
+- Fabric API 0.169.4+
 - A Discord bot token
 - A Discord server with appropriate channels
 
